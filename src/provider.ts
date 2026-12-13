@@ -183,11 +183,11 @@ export class ApiExplorerServiceProvider extends ServiceProvider {
         hint: 'Bind a gate (permissionGate()); switch it off when you are done.',
       })
     }
-    warnIfLocalModeLooksProxied(app, settings, logger)
+    const local = localModeUsable(app, settings, logger)
     const title = appName(app)
     let described: Described | undefined
     const handler = createApiExplorerHandler({
-      settings,
+      settings: local === settings.local ? settings : { ...settings, local },
       title,
       // The route table is complete only once the app has booted, so it is read on the first
       // request, then kept: routes never change after boot.
@@ -254,30 +254,36 @@ function appName(app: Application): string {
 
 /**
  * Local mode is for the developer's own machine. When it could apply (`local` on,
- * `APP_ENV=local`) but `APP_URL` names a host that isn't loopback, the app is probably reached
- * through a reverse proxy or tunnel: warn once at boot. Access stays decided per request (the
- * `Host` header must be loopback too), so this is advice, not the guard.
+ * `APP_ENV=local`) but `APP_URL` names a host that isn't loopback, the app is reached under
+ * another name, most likely through a reverse proxy or tunnel, so local mode is **switched off**
+ * (one warning): only a bound gate opens the explorer then. A loopback `APP_URL` (or none) keeps
+ * it; access is still decided per request (loopback peer, loopback `Host`, no forwarding
+ * headers, no trusted proxies).
+ *
+ * @example
+ * localModeUsable(app, settings, logger) // false when APP_URL=https://shop.example.com
  */
-function warnIfLocalModeLooksProxied(
+export function localModeUsable(
   app: Application,
   settings: ApiExplorerSettings,
   logger: Logger,
-): void {
-  if (!settings.local || app.environment.trim().toLowerCase() !== 'local') return
+): boolean {
+  if (!settings.local || app.environment.trim().toLowerCase() !== 'local') return settings.local
   const configured: unknown = app.configRepository.has('app.url')
     ? app.configRepository.get('app.url')
     : app.env('APP_URL')
-  if (typeof configured !== 'string' || configured.trim() === '') return
+  if (typeof configured !== 'string' || configured.trim() === '') return true
   let host: string | undefined
   try {
     host = new URL(configured.trim()).hostname
   } catch {
     host = undefined
   }
-  if (host !== undefined && isLoopbackHost(host)) return
-  logger.warn('api-explorer: local mode is on, but APP_URL is not a loopback address', {
-    hint: 'Local mode opens the explorer without signing in on your own machine only. Never use it behind a reverse proxy or tunnel: set local: false in config/api-explorer.ts and bind a gate (permissionGate()).',
+  if (host !== undefined && isLoopbackHost(host)) return true
+  logger.warn('api-explorer: local mode is off, because APP_URL is not a loopback address', {
+    hint: 'Local mode opens the explorer without signing in, on your own machine only; an app reached under another name is probably behind a proxy or tunnel. Bind a gate (permissionGate()) to use the explorer there, or set APP_URL to http://localhost:<port> if this really is your own machine.',
   })
+  return false
 }
 
 function explicitlyEnabled(raw: unknown): boolean {

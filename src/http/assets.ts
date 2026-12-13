@@ -7,7 +7,7 @@
  *
  * @module
  */
-import { clientScript } from '../client/explorer.ts'
+import embedded from 'virtual:strutvane-api-explorer-client'
 
 /** The stylesheet. Light and dark themes from the OS, high contrast where asked. */
 export const STYLE: string = `
@@ -47,15 +47,14 @@ font-family:ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:brea
 .status-ok{color:var(--ok);font-weight:600}.status-bad{color:var(--bad);font-weight:600}
 `
 
-let script: string | undefined
-
 /**
- * The page's script (built once from `src/client/explorer.ts`, see there).
+ * The page's script: `src/client/explorer.ts` turned into a string literal at build time
+ * (`scripts/client-text-plugin.mjs`), so bundling or minifying the app's server can never change
+ * it.
  *
  * @example
  * pageScript().startsWith('(function () {') // true
  */
 export function pageScript(): string {
-  script ??= clientScript()
-  return script
+  return embedded
 }

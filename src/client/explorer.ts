@@ -151,15 +151,44 @@ export function text(value: unknown, key: string, max: number): string {
 
 /**
  * Resolve a local `$ref` (`#/components/schemas/Customer`, JSON-pointer escaped) in the document;
- * external or malformed references resolve to `undefined`.
+ * external, malformed or over-long references (more than 512 characters or 32 segments) resolve
+ * to `undefined`. Results are remembered per document (a `WeakMap` kept on the function itself,
+ * since the served functions can't share module state), so a reference used by thousands of
+ * operations is walked once.
  *
  * @example
  * resolveRef({ components: { schemas: { A: { type: 'string' } } } }, '#/components/schemas/A') // { type: 'string' }
  */
 export function resolveRef(doc: unknown, ref: string): unknown {
-  if (!ref.startsWith('#/')) return undefined
+  if (!ref.startsWith('#/') || ref.length > 512) return undefined
+  const segments = ref.slice(2).split('/')
+  if (segments.length > 32) return undefined
+  const memo = resolveRef as unknown as { cache?: WeakMap<object, Map<string, unknown>> }
+  let known: Map<string, unknown> | undefined
+  if (typeof doc === 'object' && doc !== null) {
+    memo.cache ??= new WeakMap()
+    known = memo.cache.get(doc)
+    if (known === undefined) {
+      known = new Map()
+      memo.cache.set(doc, known)
+    }
+    if (known.has(ref)) return known.get(ref)
+  }
+  const found = walkPointer(doc, segments)
+  known?.set(ref, found)
+  return found
+}
+
+/**
+ * Walk JSON-pointer segments (already split, still escaped) through own properties and array
+ * indexes; `undefined` when a step is missing.
+ *
+ * @example
+ * walkPointer({ a: [{ b: 1 }] }, ['a', '0', 'b']) // 1
+ */
+export function walkPointer(doc: unknown, segments: readonly string[]): unknown {
   let node: unknown = doc
-  for (const raw of ref.slice(2).split('/')) {
+  for (const raw of segments) {
     const key = raw.replaceAll('~1', '/').replaceAll('~0', '~')
     if (Array.isArray(node)) {
       if (!/^\d{1,6}$/.test(key)) return undefined
@@ -373,7 +402,7 @@ export function collectOperations(doc: unknown, max: number): CollectedOperation
   for (const path of Object.keys(paths)) {
     const item = paths[path]
     if (!isRecord(item)) continue
-    const shared = own(item, 'parameters')
+    const shared = collectParameters(doc, own(item, 'parameters'))
     for (const method of methods) {
       const op = own(item, method)
       if (!isRecord(op)) continue
@@ -381,24 +410,9 @@ export function collectOperations(doc: unknown, max: number): CollectedOperation
         truncated++
         continue
       }
-      const byKey = new Map<string, Parameter>()
-      for (const list of [shared, own(op, 'parameters')]) {
-        if (!Array.isArray(list)) continue
-        for (const raw of list.slice(0, 100)) {
-          const p = derefSchema(doc, raw)
-          const name = text(p, 'name', 200)
-          const where = text(p, 'in', 20)
-          if (name === '' || !['path', 'query', 'header', 'cookie'].includes(where)) continue
-          byKey.set(`${where}:${name}`, {
-            name,
-            in: where,
-            required: where === 'path' || own(p, 'required') === true,
-            description: text(p, 'description', 2000),
-            schema: own(p, 'schema'),
-            example: own(p, 'example'),
-          })
-        }
-      }
+      const byKey = new Map<string, Parameter>(shared)
+      for (const [key, parameter] of collectParameters(doc, own(op, 'parameters')))
+        byKey.set(key, parameter)
       let requestBody: RequestBody | undefined
       const body = derefSchema(doc, own(op, 'requestBody'))
       const content = own(body, 'content')
@@ -456,6 +470,33 @@ export function collectOperations(doc: unknown, max: number): CollectedOperation
     }
   }
   return { operations, truncated }
+}
+
+/**
+ * The parameters of one `parameters` list (at most 100), dereferenced, keyed `in:name`; odd
+ * entries are skipped.
+ *
+ * @example
+ * collectParameters(doc, [{ name: 'id', in: 'path' }]).get('path:id')?.required // true
+ */
+export function collectParameters(doc: unknown, list: unknown): Map<string, Parameter> {
+  const out = new Map<string, Parameter>()
+  if (!Array.isArray(list)) return out
+  for (const raw of list.slice(0, 100)) {
+    const p = derefSchema(doc, raw)
+    const name = text(p, 'name', 200)
+    const where = text(p, 'in', 20)
+    if (name === '' || !['path', 'query', 'header', 'cookie'].includes(where)) continue
+    out.set(`${where}:${name}`, {
+      name,
+      in: where,
+      required: where === 'path' || own(p, 'required') === true,
+      description: text(p, 'description', 2000),
+      schema: own(p, 'schema'),
+      example: own(p, 'example'),
+    })
+  }
+  return out
 }
 
 /**
@@ -580,12 +621,18 @@ export function buildRequestUrl(
     return { ok: false, error: 'The operation path is not a plain path on this site.' }
   let missing = ''
   let bad = ''
-  const path = template.replace(/\{([^{}]+)\}/g, (_whole, name: string) => {
-    const value = Object.hasOwn(values, name) ? values[name] : undefined
-    if (value === undefined || value === '') missing ||= name
-    else if (value === '.' || value === '..') bad ||= name
-    return encodeURIComponent(value ?? '')
-  })
+  let path: string
+  try {
+    path = template.replace(/\{([^{}]+)\}/g, (_whole, name: string) => {
+      const value = Object.hasOwn(values, name) ? values[name] : undefined
+      if (value === undefined || value === '') missing ||= name
+      else if (value === '.' || value === '..') bad ||= name
+      return encodeURIComponent(value ?? '')
+    })
+  } catch {
+    // encodeURIComponent refuses a lone UTF-16 surrogate.
+    return { ok: false, error: 'A path value holds characters that can’t be sent.' }
+  }
   if (missing !== '') return { ok: false, error: `Fill in the path parameter "${missing}".` }
   if (bad !== '') return { ok: false, error: `The path parameter "${bad}" can't be "." or "..".` }
   let url: URL
@@ -795,8 +842,9 @@ export async function fetchJson(
 
 /**
  * Send a try-it-out request: same origin only (`mode: 'same-origin'`), the user's cookies, no
- * redirects followed, no cache, no referrer, a 30-second timeout; the answer is read up to
- * `maxBytes`.
+ * redirects followed, no cache, the real `Origin` (referrer policy `same-origin`), a 30-second
+ * timeout; the answer is read up to `maxBytes`. Never throws: a header the browser refuses, a
+ * network error or a timeout comes back as `error`.
  *
  * @example
  * await sendRequest(window, { method: 'GET', url, headers: [], body: undefined }, 1048576)
@@ -809,9 +857,9 @@ export async function sendRequest(
   const controller = new AbortController()
   const timer = win.setTimeout(() => controller.abort(), 30_000)
   const started = Date.now()
-  const headers = new Headers()
-  for (const [name, value] of request.headers) headers.set(name, value)
   try {
+    const headers = new Headers()
+    for (const [name, value] of request.headers) headers.set(name, value)
     const response = await win.fetch(request.url, {
       method: request.method,
       headers,
@@ -820,7 +868,11 @@ export async function sendRequest(
       mode: 'same-origin',
       redirect: 'manual',
       cache: 'no-store',
-      referrerPolicy: 'no-referrer',
+      // Not 'no-referrer': with it, browsers send `Origin: null` on unsafe same-origin requests
+      // (Fetch standard, "append a request Origin header"), and the framework's CSRF check
+      // rightly refuses a null Origin. 'same-origin' sends the real Origin (and the explorer's
+      // own URL as Referer) to this site only.
+      referrerPolicy: 'same-origin',
       signal: controller.signal,
     })
     const redirected =
@@ -1079,95 +1131,113 @@ export function renderTryItOut(
   section.append(send, output)
 
   send.addEventListener('click', () => {
-    void (async () => {
-      output.replaceChildren(h(doc, 'p', 'facts', 'Sending…'))
-      const values: Record<string, string> = {}
-      const query: [string, string][] = []
-      const headers: [string, string][] = [['accept', 'application/json']]
-      for (const { param, input } of inputs) {
-        const value = input.value
-        if (param.in === 'path') {
-          Object.defineProperty(values, param.name, { value, enumerable: true })
-        } else if (param.in === 'query') query.push([param.name, value])
-        else if (param.in === 'header' && value !== '') headers.push([param.name, value])
-      }
-      const built = buildRequestUrl(win.location.origin, op.path, values, query, extra.value)
-      if (!built.ok) {
-        output.replaceChildren(h(doc, 'p', 'error', built.error))
-        return
-      }
-      let payload: string | undefined
-      const raw = textarea?.value.trim() ?? ''
-      if (raw !== '') {
-        const contentType = op.requestBody?.contentType || 'application/json'
-        if (/json/i.test(contentType)) {
-          try {
-            JSON.parse(raw)
-          } catch {
-            output.replaceChildren(h(doc, 'p', 'error', 'The body is not valid JSON.'))
-            return
-          }
-        }
-        if (new TextEncoder().encode(raw).byteLength > 1024 * 1024) {
-          output.replaceChildren(h(doc, 'p', 'error', 'The body is larger than 1 MiB.'))
+    // Every failure ends as a message in the output, never as a stuck "Sending…".
+    tryOut().catch(() => {
+      output.replaceChildren(h(doc, 'p', 'error', 'The request could not be prepared or sent.'))
+    })
+  })
+  const tryOut = async (): Promise<void> => {
+    output.replaceChildren(h(doc, 'p', 'facts', 'Sending…'))
+    const values: Record<string, string> = {}
+    const query: [string, string][] = []
+    const headers: [string, string][] = [['accept', 'application/json']]
+    for (const { param, input } of inputs) {
+      const value = input.value
+      if (param.in === 'path') {
+        Object.defineProperty(values, param.name, { value, enumerable: true })
+      } else if (param.in === 'query') query.push([param.name, value])
+      else if (param.in === 'header' && value !== '') {
+        // A header value must be Latin-1 text without line breaks, or the browser refuses it.
+        if (!/^[\t\x20-\x7e\x80-\xff]*$/.test(value)) {
+          output.replaceChildren(
+            h(
+              doc,
+              'p',
+              'error',
+              `The header "${param.name}" can only hold plain text (no line breaks).`,
+            ),
+          )
           return
         }
-        payload = raw
-        headers.push(['content-type', contentType])
+        headers.push([param.name, value])
       }
-      const notes: string[] = []
-      if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
-        const token = readCookie(doc.cookie, 'XSRF-TOKEN')
-        if (token === '')
-          notes.push(
-            'No XSRF-TOKEN cookie: a signed-in request may be refused with 419 (sign in through the app first).',
-          )
-        else headers.push(['x-xsrf-token', token])
+    }
+    const built = buildRequestUrl(win.location.origin, op.path, values, query, extra.value)
+    if (!built.ok) {
+      output.replaceChildren(h(doc, 'p', 'error', built.error))
+      return
+    }
+    let payload: string | undefined
+    const raw = textarea?.value.trim() ?? ''
+    if (raw !== '') {
+      const contentType = op.requestBody?.contentType || 'application/json'
+      if (/json/i.test(contentType)) {
+        try {
+          JSON.parse(raw)
+        } catch {
+          output.replaceChildren(h(doc, 'p', 'error', 'The body is not valid JSON.'))
+          return
+        }
       }
-      const result = await sendRequest(
-        win,
-        { method, url: built.url, headers, body: payload },
-        state.maxResponseBytes,
+      if (new TextEncoder().encode(raw).byteLength > 1024 * 1024) {
+        output.replaceChildren(h(doc, 'p', 'error', 'The body is larger than 1 MiB.'))
+        return
+      }
+      payload = raw
+      headers.push(['content-type', contentType])
+    }
+    const notes: string[] = []
+    if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+      const token = readCookie(doc.cookie, 'XSRF-TOKEN')
+      if (token === '')
+        notes.push(
+          'No XSRF-TOKEN cookie: a signed-in request may be refused with 419 (sign in through the app first).',
+        )
+      else headers.push(['x-xsrf-token', token])
+    }
+    const result = await sendRequest(
+      win,
+      { method, url: built.url, headers, body: payload },
+      state.maxResponseBytes,
+    )
+    const parts: HTMLElement[] = []
+    for (const note of notes) parts.push(h(doc, 'p', 'facts', note))
+    if (result.error !== undefined) parts.push(h(doc, 'p', 'error', result.error))
+    else if (result.redirected)
+      parts.push(
+        h(
+          doc,
+          'p',
+          'error',
+          `The API answered with a redirect (${result.status || 'opaque'}); not followed.`,
+        ),
       )
-      const parts: HTMLElement[] = []
-      for (const note of notes) parts.push(h(doc, 'p', 'facts', note))
-      if (result.error !== undefined) parts.push(h(doc, 'p', 'error', result.error))
-      else if (result.redirected)
-        parts.push(
-          h(
-            doc,
-            'p',
-            'error',
-            `The API answered with a redirect (${result.status || 'opaque'}); not followed.`,
-          ),
-        )
-      else {
-        parts.push(
-          h(
-            doc,
-            'p',
-            result.status >= 400 ? 'status-bad' : 'status-ok',
-            `${result.status} ${result.statusText} · ${result.ms} ms`,
-          ),
-        )
-        parts.push(
-          block(
-            doc,
-            'Response headers',
-            result.headers.map(([name, value]) => `${name}: ${value}`).join('\n'),
-          ),
-        )
-        parts.push(
-          block(
-            doc,
-            result.truncated ? 'Response body (cut at maxResponseBytes)' : 'Response body',
-            formatBody(result.body),
-          ),
-        )
-      }
-      output.replaceChildren(...parts)
-    })()
-  })
+    else {
+      parts.push(
+        h(
+          doc,
+          'p',
+          result.status >= 400 ? 'status-bad' : 'status-ok',
+          `${result.status} ${result.statusText} · ${result.ms} ms`,
+        ),
+      )
+      parts.push(
+        block(
+          doc,
+          'Response headers',
+          result.headers.map(([name, value]) => `${name}: ${value}`).join('\n'),
+        ),
+      )
+      parts.push(
+        block(
+          doc,
+          result.truncated ? 'Response body (cut at maxResponseBytes)' : 'Response body',
+          formatBody(result.body),
+        ),
+      )
+    }
+    output.replaceChildren(...parts)
+  }
   return section
 }
 
@@ -1326,10 +1396,12 @@ export const CLIENT_FUNCTIONS: readonly ((...args: never[]) => unknown)[] = Obje
   own,
   text,
   resolveRef,
+  walkPointer,
   derefSchema,
   schemaType,
   exampleFor,
   outlineSchema,
+  collectParameters,
   collectOperations,
   resourceRefOf,
   manifestResource,

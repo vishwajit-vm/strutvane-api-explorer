@@ -71,6 +71,11 @@ describe('resolveSettings', () => {
     [{ maxSpecBytes: 1.5 }, 'maxSpecBytes'],
     [{ maxResponseBytes: 10 ** 9 }, 'maxResponseBytes'],
     [{ apiPrefix: '/api/' }, 'apiPrefix'],
+    [{ path: '/api' }, 'path'],
+    [{ path: '/api/explorer' }, 'path'],
+    [{ path: '/v1', apiPrefix: '/v1/api' }, 'path'],
+    [{ path: '/openapi.json' }, 'path'],
+    [{ path: '/.well-known' }, 'path'],
   ])('refuses %j naming %s', (raw, setting) => {
     try {
       resolveSettings(raw)

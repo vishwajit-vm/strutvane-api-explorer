@@ -102,6 +102,9 @@ function addEntry(source: string, edit: ListEdit, list: RegExp): string | undefi
   if (match === null || match.index === undefined) return undefined
   const [whole, open = '', body = '', close = ''] = match
   if (new RegExp(`\\b${edit.name}\\b`).test(body)) return undefined
+  // A nested list or object (`[A, ...(x ? [B] : [])]`): the pattern stopped at the inner bracket,
+  // so an edit would land in the wrong place. Leave it to the developer.
+  if (/[[({]/.test(body)) return undefined
   const trimmed = body.replace(/\s+$/, '')
   const multiline = body.includes('\n')
   let nextBody: string

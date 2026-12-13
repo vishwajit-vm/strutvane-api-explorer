@@ -15,11 +15,11 @@
 
 - **Off** unless `API_EXPLORER_ENABLED=true`.
 - **Refuses production:** it runs only when `APP_ENV` is `local`, `development`, `testing` or `staging`. Anywhere else (`production`, but also `prod`, `live` or a typo) it stays off and logs a warning, unless `API_EXPLORER_ALLOW_PRODUCTION=true` is set as well.
-- **Closed:** nobody can open it until your app binds a gate, except on your own machine (*local mode*): `APP_ENV=local`, a direct loopback connection, a loopback `Host` header (`localhost`, `127.0.0.1`, `[::1]`, any port; a request without `Host` is refused), no trusted proxies (`TRUST_PROXY` 0) and no forwarding headers (`Forwarded`, `X-Forwarded-*`, `X-Real-IP`, `Via`). Browser requests from another site are refused in every mode. A caller who isn't allowed gets your app's normal 404.
+- **Closed:** nobody can open it until your app binds a gate, except on your own machine (*local mode*): `APP_ENV=local`, a direct loopback connection, a loopback `Host` header (`localhost`, `127.0.0.1`, `[::1]`, any port; a request without `Host` is refused), no trusted proxies (`TRUST_PROXY` 0), no forwarding headers (`Forwarded`, `X-Forwarded-*`, `X-Real-IP`, `Via`), and an `APP_URL` that is unset or loopback (any other `APP_URL` switches local mode off, with a warning at boot). Browser requests from another site (`Sec-Fetch-Site`, or an `Origin` that isn't the host asked for) are refused in every mode. A caller who isn't allowed gets your app's normal 404.
 
-> **Never use local mode behind a reverse proxy or a tunnel** (nginx, Caddy, ngrok, Cloudflare Tunnel, a forwarded dev-container port): to the app, such a proxy is a loopback client. The checks above refuse what it forwards in the usual setups, but local mode is meant for a browser on the same machine only. Anywhere else, set `local: false` and bind a gate. The explorer warns at boot when local mode is on and `APP_URL` is not a loopback address.
+> **Never use local mode behind a reverse proxy or a tunnel** (nginx, Caddy, ngrok, Cloudflare Tunnel, a forwarded dev-container port): to the app, such a proxy is a loopback client, and one that presents itself like a local browser can't be told apart from one. Local mode is meant for a browser on the same machine only. Anywhere else, set `local: false` and bind a gate.
 
-- **Try-it-out can never do more than you can.** Requests are sent by your browser, from the page, to the page's own origin, with your own session; there is no server-side proxy. The URL is built from the operation's path with every value encoded, `.`/`..` values are refused, and the browser is told `mode: 'same-origin'` (plus a `connect-src 'self'` CSP), so nothing goes to another site, whatever the document's `servers` say. Redirects are shown, never followed. Unsafe methods send the framework's CSRF token (`X-XSRF-TOKEN` from the `XSRF-TOKEN` cookie), exactly like `@strutvane/ui`. Nothing is sent until you click **Send**.
+- **Try-it-out can never do more than you can.** Requests are sent by your browser, from the page, to the page's own origin, with your own session; there is no server-side proxy. The URL is built from the operation's path with every value encoded, `.`/`..` values are refused, and the browser is told `mode: 'same-origin'` (plus a `connect-src 'self'` CSP), so nothing goes to another site, whatever the document's `servers` say. Redirects are shown, never followed. Unsafe methods send the framework's CSRF token (`X-XSRF-TOKEN` from the `XSRF-TOKEN` cookie) and the page's real `Origin`, like `@strutvane/ui`, so the framework's CSRF check passes for you and nobody else. Nothing is sent until you click **Send**.
 - **Text only.** Every name, description, example and response is shown as text, never as HTML (no Markdown either). The page has no inline script or style and runs under a nonce CSP with Trusted Types enforced; nothing is loaded from a CDN.
 - **Bounded:** documents up to `maxSpecBytes` (5 MiB), at most 2,000 operations, responses up to `maxResponseBytes` (1 MiB); `$ref`s are local only, with cycle and depth limits.
 
@@ -88,7 +88,7 @@ Any function `(context) => boolean | Promise<boolean>` works as a gate; only `tr
 | `maxSpecBytes` | 5 MiB | Largest document the page reads (64 KiB to 50 MiB) |
 | `maxResponseBytes` | 1 MiB | Most response bytes shown (1 KiB to 16 MiB) |
 
-An unknown key or a wrong value stops the boot with `api_explorer_invalid_config` naming the setting (only a warning while `enabled` is false). Paths must be plain paths on your own origin: schemes, `//host`, `..` and queries are refused.
+An unknown key or a wrong value stops the boot with `api_explorer_invalid_config` naming the setting (only a warning while `enabled` is false). Paths must be plain paths on your own origin: schemes, `//host`, `..` and queries are refused, and `path` may not cover or sit inside `apiPrefix`, `specPath` or `manifestPath`.
 
 ## Endpoints (all `GET`/`HEAD`, all behind the gate)
 
@@ -111,4 +111,4 @@ npm ci
 npm run ci   # Biome, tsc, Vitest with coverage, tsdown, then the built page script run in jsdom
 ```
 
-The page script is written in TypeScript (`src/client/explorer.ts`) and served as the text of its functions; see `CLAUDE.md` for the rules that keeps working.
+The page script is written in TypeScript (`src/client/explorer.ts`) and built into the package as a string literal (`scripts/client-text-plugin.mjs`), so bundling or minifying your server never changes it; see `CLAUDE.md` for the rules that keep it working.

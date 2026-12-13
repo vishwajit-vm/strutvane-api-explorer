@@ -3,6 +3,7 @@
  * guests, gates, local mode under forwarding and public `Host` headers, cross-site requests), the
  * page and its headers, the assets, the `routes` document and source selection.
  */
+import { csrfToken, SessionCookieToken } from '@strutvane/framework'
 import { describe, expect, it } from 'vitest'
 import { FORWARDING_HEADERS, permissionGate } from '../src/access.ts'
 import { ApiExplorerServiceProvider, describeApi, readRoutes } from '../src/provider.ts'
@@ -107,13 +108,25 @@ describe('access', () => {
     await expectSameAsUnknownPath(fixture, PAGE)
   })
 
-  it('warns at boot when local mode is on and APP_URL is not loopback', async () => {
-    const fixture = await explorerApp({ env: { APP_URL: 'https://shop.example.com' } })
-    expect(fixture.logger.messages('warn')).toContain(
-      'api-explorer: local mode is on, but APP_URL is not a loopback address',
-    )
-    const quiet = await explorerApp()
-    expect(quiet.logger.messages('warn')).toEqual([])
+  it('switches local mode off (and says so) when APP_URL is not loopback', async () => {
+    for (const url of ['https://shop.example.com', 'http://192.168.1.20:3000']) {
+      const fixture = await explorerApp({ env: { APP_URL: url } })
+      expect(fixture.logger.messages('warn')).toContain(
+        'api-explorer: local mode is off, because APP_URL is not a loopback address',
+      )
+      await expectSameAsUnknownPath(fixture, PAGE)
+    }
+    // A gate still opens it.
+    const gated = await explorerApp({
+      env: { APP_URL: 'https://shop.example.com' },
+      gate: () => true,
+    })
+    expect((await gated.call(PAGE)).status).toBe(200)
+    for (const url of ['http://localhost:3000', 'http://127.0.0.1', 'http://[::1]:8000', '']) {
+      const quiet = await explorerApp({ env: { APP_URL: url } })
+      expect(quiet.logger.messages('warn')).toEqual([])
+      expect((await quiet.call(PAGE)).status).toBe(200)
+    }
   })
 
   it('local mode needs APP_ENV=local: staging without a gate is closed', async () => {
@@ -278,5 +291,33 @@ describe('the API description', () => {
       }),
     ).toBeUndefined()
     expect(readRoutes({ routes: [] })).toEqual([])
+  })
+})
+
+describe('try-it-out and the framework CSRF check (the request shape browsers send)', () => {
+  it('an unsafe call with the session cookie and token passes with the real Origin, and fails with Origin: null', async () => {
+    const fixture = await explorerApp({
+      api: (router) => {
+        router.post('/echo', () => Response.json({ ok: true }))
+      },
+    })
+    const cookie = fixture.app.make(SessionCookieToken).name
+    const token = csrfToken(fixture.app.security.csrf.key, 'session-1')
+    const call = (origin: string) =>
+      fixture.call('/api/echo', {
+        method: 'POST',
+        headers: {
+          cookie: `${cookie}=session-1`,
+          'x-xsrf-token': token,
+          origin,
+          'sec-fetch-site': 'same-origin',
+          'content-type': 'application/json',
+        },
+        body: '{}',
+      })
+    // What try-it-out sends (referrer policy 'same-origin'): the page's own origin.
+    expect((await call('http://localhost')).status).toBe(200)
+    // What a 'no-referrer' fetch would send: refused by the framework (419).
+    expect((await call('null')).status).toBe(419)
   })
 })

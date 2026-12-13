@@ -145,14 +145,27 @@ export function resolveSettings(raw: unknown): ApiExplorerSettings {
   const apiPrefix = fetchPath(input, 'apiPrefix', DEFAULTS.apiPrefix)
   if (apiPrefix.length > 1 && apiPrefix.endsWith('/'))
     fail('apiPrefix', 'the prefix without a trailing / (e.g. /api)')
+  const specPath = fetchPath(input, 'specPath', DEFAULTS.specPath)
+  const manifestPath = fetchPath(input, 'manifestPath', DEFAULTS.manifestPath)
+  // The explorer answers everything under `path` for admitted callers, so `path` must not cover
+  // (or sit inside) the app's API, its document or its manifest.
+  for (const [key, other] of [
+    ['apiPrefix', apiPrefix],
+    ['specPath', specPath],
+    ['manifestPath', manifestPath],
+  ] as const) {
+    if (other === '/') continue
+    if (path === other || path.startsWith(`${other}/`) || other.startsWith(`${path}/`))
+      fail('path', `a path apart from ${key} (${other}), such as ${DEFAULT_PATH}`)
+  }
   return Object.freeze({
     enabled: bool(input, 'enabled', DEFAULTS.enabled),
     allowProduction: bool(input, 'allowProduction', DEFAULTS.allowProduction),
     path,
     local: bool(input, 'local', DEFAULTS.local),
     source: source as DocumentSource,
-    specPath: fetchPath(input, 'specPath', DEFAULTS.specPath),
-    manifestPath: fetchPath(input, 'manifestPath', DEFAULTS.manifestPath),
+    specPath,
+    manifestPath,
     apiPrefix,
     tryItOut: bool(input, 'tryItOut', DEFAULTS.tryItOut),
     ...ranges,

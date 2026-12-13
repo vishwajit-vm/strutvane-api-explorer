@@ -1,4 +1,5 @@
 import { defineConfig, mergeConfig } from 'vitest/config'
+import { clientTextPlugin } from './scripts/client-text-plugin.mjs'
 import { sharedConfig } from './vitest.shared.ts'
 
 // No Docker and no database: the explorer has no tables. The HTTP tests boot a real Application;
@@ -6,6 +7,8 @@ import { sharedConfig } from './vitest.shared.ts'
 export default mergeConfig(
   sharedConfig,
   defineConfig({
+    // The page script as a string literal, as in the build (scripts/client-text-plugin.mjs).
+    plugins: [clientTextPlugin()],
     test: {
       testTimeout: 30_000,
       hookTimeout: 60_000,

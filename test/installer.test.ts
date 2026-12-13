@@ -197,6 +197,16 @@ describe('patch', () => {
       addToProviders('const providers = [ApiExplorerServiceProvider]\n', PROVIDER_EDIT),
     ).toBeUndefined()
     expect(addToProviders('export default []\n', PROVIDER_EDIT)).toBeUndefined()
+    // A nested list: the edit would land in the inner array, so the file is left alone.
+    expect(
+      addToProviders('const providers = [A, ...(debug ? [B] : [])]\n', PROVIDER_EDIT),
+    ).toBeUndefined()
+    expect(
+      addToConfigIndex(
+        "import x from 'x'\nexport default { app, nested: { a } }\n",
+        CONFIG_INDEX_EDIT,
+      ),
+    ).toBeUndefined()
     expect(addToConfigIndex('export default config\n', CONFIG_INDEX_EDIT)).toBeUndefined()
   })
 

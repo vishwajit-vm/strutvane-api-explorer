@@ -1,7 +1,8 @@
 /**
- * The served script itself (the text of `src/client/explorer.ts`'s functions): it is
- * self-contained (runs in a fresh browser-like window with nothing else loaded), and it contains
- * none of the HTML-string or code-string sinks the XSS rule forbids.
+ * The served script itself (the text of `src/client/explorer.ts`'s functions, made a string literal
+ * at build time by `scripts/client-text-plugin.mjs`): it is self-contained (runs in a fresh
+ * browser-like window with nothing else loaded), and it contains none of the HTML-string or
+ * code-string sinks the XSS rule forbids.
  */
 import { JSDOM } from 'jsdom'
 import { describe, expect, it } from 'vitest'
@@ -11,15 +12,15 @@ import { renderPage } from '../src/http/page.ts'
 
 const PAGE = '/_strutvane/api-explorer'
 
-describe('the served script', () => {
-  const script = clientScript()
-
+describe.each([
+  ['served (build-time string)', pageScript()],
+  ['assembled at test time', clientScript()],
+])('the %s script', (_label, script) => {
   it('is every listed function, once, inside one strict scope', () => {
     expect(script.startsWith("(function () {\n'use strict';")).toBe(true)
     expect(script.trimEnd().endsWith('})();')).toBe(true)
     for (const fn of CLIENT_FUNCTIONS) expect(script).toContain(`function ${fn.name}(`)
     expect(pageScript()).toBe(pageScript())
-    expect(pageScript()).toBe(script)
   })
 
   it('uses no HTML-string or code-string sink, no style or event attribute, no module system', () => {

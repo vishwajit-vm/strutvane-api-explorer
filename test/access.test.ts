@@ -246,6 +246,23 @@ describe('trustedProxyCount / isForwarded / isCrossOrigin', () => {
     expect(isCrossOrigin(req())).toBe(false)
     expect(isCrossOrigin(req('localhost', { 'sec-fetch-site': ' same-origin ' }))).toBe(false)
   })
+
+  it.each([
+    ['http://localhost', 'localhost', false],
+    ['http://localhost:3000', 'localhost:3000', false],
+    ['https://LOCALHOST:3000', 'localhost:3000', false],
+    ['http://localhost:3001', 'localhost:3000', true],
+    ['https://evil.example', 'localhost:3000', true],
+    ['null', 'localhost', true],
+    ['not a url', 'localhost', true],
+    ['file:///x', 'localhost', true],
+    ['http://localhost', null, true],
+  ])(
+    'Origin %s with Host %s is cross-origin: %s (browsers without fetch metadata)',
+    (origin, host, expected) => {
+      expect(isCrossOrigin(req(host, { origin }))).toBe(expected)
+    },
+  )
 })
 
 describe('permissionGate', () => {
@@ -280,6 +297,25 @@ describe('permissionGate', () => {
     const gate = permissionGate({ permission: 'debug.view' })
     expect(await gate(context({ actor: ACTORS.other, permissions }))).toBe(true)
     expect(await gate(context({ actor: ACTORS.operator, permissions }))).toBe(false)
+  })
+})
+
+describe('permissionGate: probes', () => {
+  it('asks the same two probe permissions on every call (no unbounded growth in a provider cache)', async () => {
+    const asked = new Set<string>()
+    const provider: PermissionProvider = {
+      async can(_actor, permission) {
+        asked.add(permission)
+        return { allowed: permission === 'api-explorer.view', reason: 'test' }
+      },
+      async filterFor() {
+        throw new Error('not used')
+      },
+    }
+    const gate = permissionGate()
+    for (let i = 0; i < 20; i++)
+      expect(await gate(context({ actor: ACTORS.operator, permissions: provider }))).toBe(true)
+    expect(asked.size).toBe(3)
   })
 })
 

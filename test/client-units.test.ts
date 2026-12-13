@@ -24,6 +24,7 @@ import {
   sendRequest,
   showJson,
   visibility,
+  walkPointer,
 } from '../src/client/explorer.ts'
 
 const ORIGIN = 'http://localhost:3000'
@@ -59,6 +60,45 @@ describe('resolveRef / derefSchema', () => {
     expect(resolveRef({ list: [{ a: 1 }] }, '#/list/0')).toEqual({ a: 1 })
     expect(resolveRef({ list: [] }, '#/list/x')).toBeUndefined()
     expect(resolveRef(DOC, '#/components/nope')).toBeUndefined()
+  })
+
+  it('refuses over-long pointers and remembers results per document', () => {
+    const deep: Record<string, unknown> = {}
+    let node = deep
+    for (let i = 0; i < 40; i++) {
+      const next: Record<string, unknown> = {}
+      node['a'] = next
+      node = next
+    }
+    expect(resolveRef(deep, `#/${Array(33).fill('a').join('/')}`)).toBeUndefined()
+    expect(resolveRef(deep, `#/${Array(32).fill('a').join('/')}`)).toBeTypeOf('object')
+    expect(resolveRef(DOC, `#/${'x'.repeat(600)}`)).toBeUndefined()
+    const doc = { a: { b: 1 } }
+    expect(resolveRef(doc, '#/a/b')).toBe(1)
+    doc.a.b = 2
+    // Remembered: the document is treated as immutable once loaded.
+    expect(resolveRef(doc, '#/a/b')).toBe(1)
+    expect(resolveRef({ a: { b: 3 } }, '#/a/b')).toBe(3)
+    expect(walkPointer({ a: [{ b: 1 }] }, ['a', '0', 'b'])).toBe(1)
+  })
+
+  it('a huge document of deep pointers is read in bounded time (DoS regression)', () => {
+    const levels = 100_000
+    let deep: unknown = {}
+    for (let i = 0; i < levels; i++) deep = { a: deep }
+    const pointer = `#/d/${Array(levels).fill('a').join('/')}`
+    const parameters = Array.from({ length: 100 }, () => ({ $ref: '#/components/parameters/P' }))
+    const paths = Object.fromEntries(
+      Array.from({ length: 100 }, (_, i) => [
+        `/r${i}`,
+        { parameters, get: { parameters }, post: {} },
+      ]),
+    )
+    const doc = { d: deep, components: { parameters: { P: { $ref: pointer } } }, paths }
+    const started = performance.now()
+    const { operations } = collectOperations(doc, 2000)
+    expect(operations).toHaveLength(200)
+    expect(performance.now() - started).toBeLessThan(5_000)
   })
 
   it('refuses external references and never walks the prototype', () => {
@@ -491,6 +531,11 @@ describe('buildRequestUrl: same origin, exact path', () => {
     })
     // Not looked up through the prototype.
     expect(build('/api/c/{constructor}').ok).toBe(false)
+    // A lone surrogate can't be percent-encoded: refused, not thrown.
+    expect(build('/api/c/{id}', { id: '\uD800' })).toEqual({
+      ok: false,
+      error: 'A path value holds characters that can’t be sent.',
+    })
     expect(buildRequestUrl('not a url', '/x', {}, [], '').ok).toBe(false)
   })
 
@@ -628,7 +673,7 @@ describe('fetchJson', () => {
 })
 
 describe('sendRequest', () => {
-  it('sends same-origin with the session, no redirects, no cache, no referrer', async () => {
+  it('sends same-origin with the session and the real Origin, no redirects, no cache', async () => {
     const win = fakeWindow(async () =>
       Response.json({ ok: true }, { status: 201, headers: { 'x-a': '1' } }),
     )
@@ -652,7 +697,7 @@ describe('sendRequest', () => {
       mode: 'same-origin',
       redirect: 'manual',
       cache: 'no-store',
-      referrerPolicy: 'no-referrer',
+      referrerPolicy: 'same-origin',
     })
     expect(new Headers(init.headers).get('x-xsrf-token')).toBe('t')
   })
@@ -708,6 +753,15 @@ describe('sendRequest', () => {
         10,
       ),
     ).toMatchObject({ status: 0, error: 'No answer within 30 seconds.' })
+    const badHeader = fakeWindow(async () => new Response(''))
+    expect(
+      await sendRequest(
+        badHeader,
+        { method: 'GET', url: `${ORIGIN}/x`, headers: [['x-a', '€']], body: undefined },
+        10,
+      ),
+    ).toMatchObject({ error: expect.stringContaining('request failed') })
+    expect(badHeader.fetch).not.toHaveBeenCalled()
     const down = fakeWindow(async () => {
       throw new TypeError('refused')
     })

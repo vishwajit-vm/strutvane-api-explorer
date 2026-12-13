@@ -34,7 +34,6 @@ export {
   DEVELOPMENT_ENVIRONMENTS,
   decideActivation,
 } from './activation.ts'
-export { clientScript } from './client/explorer.ts'
 export {
   buildRoutesDocument,
   MAX_ROUTES,

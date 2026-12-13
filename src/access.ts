@@ -98,7 +98,9 @@ export interface PermissionGateOptions {
  * **Why exact:** an administrator role often holds `*` (or `api-explorer.*`, `*.view`). A
  * developer tool should be granted on purpose, so the gate also asks for two permissions nobody can have been
  * granted by name (a random action on the resource, and the action on a random resource); if
- * either is allowed, the grant is a wildcard and the gate refuses.
+ * either is allowed, the grant is a wildcard and the gate refuses. A provider that matches
+ * patterns inside a segment (`api-explorer.v*`) or by regular expression can't be detected this
+ * way: grant the exact permission.
  *
  * @example
  * app.container.value(ApiExplorerGateToken, permissionGate())
@@ -108,11 +110,13 @@ export function permissionGate(options: PermissionGateOptions = {}): ApiExplorer
   const dot = permission.indexOf('.')
   const resource = permission.slice(0, dot)
   const action = permission.slice(dot + 1)
+  // Made once per gate: two fixed random names, so a PermissionProvider that caches per
+  // permission string never grows from the probes.
+  const probe = `zprobe${randomBytes(8).toString('hex')}`
   return async ({ actor, permissions }) => {
     if (actor === null || permissions === undefined) return false
     if (actor.tenantId !== undefined && options.tenants !== true) return false
     if ((await permissions.can(actor, permission)).allowed !== true) return false
-    const probe = `zprobe${randomBytes(8).toString('hex')}`
     const [anyAction, anyResource] = await Promise.all([
       permissions.can(actor, `${resource}.${probe}`),
       permissions.can(actor, `${probe}.${action}`),
@@ -155,17 +159,30 @@ export function isLoopbackHost(host: string): boolean {
 }
 
 /**
- * Did a browser send this request from another origin? (`Sec-Fetch-Site` present and not
- * `same-origin` or `none`.)
+ * Did a browser send this request from another origin? Yes when `Sec-Fetch-Site` is present and
+ * not `same-origin` or `none`, or when an `Origin` header is present and is not the origin the
+ * client asked for (its host and port must equal the `Host` header; `null`, a malformed
+ * `Origin`, or an `Origin` without a `Host` count as foreign). The `Origin` check covers
+ * browsers that don't send fetch metadata, where the app's CORS headers would otherwise let a
+ * trusted cross-origin page read the explorer with the user's cookies.
  *
  * @example
  * isCrossOrigin(new Request('http://localhost/', { headers: { 'sec-fetch-site': 'cross-site' } })) // true
+ * isCrossOrigin(new Request('http://localhost/', { headers: { origin: 'https://evil.example', host: 'localhost' } })) // true
  */
 export function isCrossOrigin(request: Request): boolean {
   const site = request.headers.get('sec-fetch-site')
-  if (site === null) return false
-  const value = site.trim().toLowerCase()
-  return value !== 'same-origin' && value !== 'none'
+  if (site !== null) {
+    const value = site.trim().toLowerCase()
+    if (value !== 'same-origin' && value !== 'none') return true
+  }
+  const origin = request.headers.get('origin')
+  if (origin === null) return false
+  const host = request.headers.get('host')?.trim().toLowerCase()
+  if (host === undefined || host === '' || !URL.canParse(origin)) return true
+  const parsed = new URL(origin)
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return true
+  return parsed.host !== host
 }
 
 /**
