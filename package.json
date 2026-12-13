@@ -1,0 +1,137 @@
+{
+  "name": "@strutvane/api-explorer",
+  "version": "0.0.0",
+  "description": "An interactive API explorer for Strutvane apps: lists the API's operations with schemas and examples, and tries them out with your own session, behind a deny-by-default gate.",
+  "keywords": [
+    "strutvane",
+    "api-explorer",
+    "openapi",
+    "try-it-out",
+    "api-docs",
+    "developer-tools"
+  ],
+  "homepage": "https://github.com/vishwajit-vm/strutvane-api-explorer#readme",
+  "bugs": {
+    "url": "https://github.com/vishwajit-vm/strutvane-api-explorer/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vishwajit-vm/strutvane-api-explorer.git"
+  },
+  "license": "MIT",
+  "author": "Vishwajit Mall",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
+    },
+    "./provider": {
+      "types": "./dist/provider.d.mts",
+      "default": "./dist/provider.mjs"
+    },
+    "./installer": {
+      "types": "./dist/installer.d.mts",
+      "default": "./dist/installer.mjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=24.3"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "npm",
+      "version": ">=11.19.0",
+      "onFail": "error"
+    }
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "build": "tsdown",
+    "ci": "biome check . && tsc --noEmit && vitest run --coverage && tsdown && node scripts/check-dist-script.mjs",
+    "changeset": "changeset",
+    "version-packages": "changeset version",
+    "release": "changeset publish",
+    "test:perf": "vitest run --config vitest.perf.config.ts"
+  },
+  "peerDependencies": {
+    "@strutvane/framework": "^0.4.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.7",
+    "@changesets/cli": "3.0.3",
+    "@strutvane/framework": "0.4.2",
+    "@types/node": "24.19.2",
+    "@vitest/coverage-v8": "5.1.0",
+    "fast-check": "4.10.2",
+    "jsdom": "31.0.1",
+    "tsdown": "0.23.7",
+    "typescript": "6.0.3",
+    "vitest": "5.1.0"
+  },
+  "strutvane": {
+    "manifestVersion": 1,
+    "id": "api-explorer",
+    "displayName": "API explorer",
+    "description": "Browse your API's operations with schemas and examples, and try them with your own session",
+    "category": "developer-tools",
+    "tags": [
+      "api",
+      "openapi",
+      "documentation"
+    ],
+    "kind": "package",
+    "docs": "https://github.com/vishwajit-vm/strutvane-api-explorer#readme",
+    "framework": "^0.4.0",
+    "compat": "^0.4.0",
+    "installer": "./dist/installer.mjs",
+    "installs": {
+      "config": [
+        "config/api-explorer.ts"
+      ],
+      "env": [
+        {
+          "key": "API_EXPLORER_ENABLED",
+          "description": "Serve the API explorer page (off by default; refused in production unless API_EXPLORER_ALLOW_PRODUCTION=true)",
+          "secret": false
+        },
+        {
+          "key": "API_EXPLORER_ALLOW_PRODUCTION",
+          "description": "Let API_EXPLORER_ENABLED work when APP_ENV=production (keep false)",
+          "secret": false
+        }
+      ],
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/_strutvane/api-explorer"
+        }
+      ],
+      "providers": [
+        "@strutvane/api-explorer/provider"
+      ]
+    }
+  },
+  "allowScripts": {
+    "esbuild@0.18.20": true,
+    "esbuild@0.25.12": true,
+    "esbuild@0.28.2": true,
+    "fsevents@2.3.3": false
+  }
+}
