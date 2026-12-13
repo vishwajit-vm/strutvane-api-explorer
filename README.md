@@ -1,15 +1,114 @@
-# strutvane-api-explorer
+# @strutvane/api-explorer
 
-> **Status: planned, not built yet.** This repository reserves the name and will hold the package when it is built. Nothing here is usable today.
+> **Status: 0.1 in development** (branch `feat/api-explorer-0.1`, not on npm yet).
 
-**API explorer**: Try your API in the browser (OpenAPI).
+**Interactive API explorer** for [Strutvane](https://github.com/vishwajit-vm/strutvane) apps: a page that lists your API's operations (parameters, request and response schemas, generated examples) and lets you **try them from the browser with your own session**.
 
 | | |
 |---|---|
-| Package | `@strutvane/api-explorer` (not published yet) |
-| Part of | [Strutvane](https://github.com/vishwajit-vm/strutvane), a TypeScript framework and package ecosystem for B2B apps, in the spirit of Laravel |
-| Roadmap | phase 4, planned for the 1.x line ([delivery plan](https://github.com/vishwajit-vm/strutvane/blob/main/docs/21-delivery-plan.md)) |
-| Docs | https://vishwajit-vm.github.io/strutvane-docs/ |
+| Package | `@strutvane/api-explorer` |
+| Needs | `@strutvane/framework` `^0.4.0` (peer). No database |
+| Design | [`RFC.md`](./RFC.md) |
 | License | MIT |
 
-When it is ready it installs itself into a Strutvane app with `node strut install:api-explorer`.
+## Safe by default
+
+- **Off** unless `API_EXPLORER_ENABLED=true`.
+- **Refuses production:** it runs only when `APP_ENV` is `local`, `development`, `testing` or `staging`. Anywhere else (`production`, but also `prod`, `live` or a typo) it stays off and logs a warning, unless `API_EXPLORER_ALLOW_PRODUCTION=true` is set as well.
+- **Closed:** nobody can open it until your app binds a gate, except on your own machine (*local mode*): `APP_ENV=local`, a direct loopback connection, a loopback `Host` header (`localhost`, `127.0.0.1`, `[::1]`, any port; a request without `Host` is refused), no trusted proxies (`TRUST_PROXY` 0) and no forwarding headers (`Forwarded`, `X-Forwarded-*`, `X-Real-IP`, `Via`). Browser requests from another site are refused in every mode. A caller who isn't allowed gets your app's normal 404.
+
+> **Never use local mode behind a reverse proxy or a tunnel** (nginx, Caddy, ngrok, Cloudflare Tunnel, a forwarded dev-container port): to the app, such a proxy is a loopback client. The checks above refuse what it forwards in the usual setups, but local mode is meant for a browser on the same machine only. Anywhere else, set `local: false` and bind a gate. The explorer warns at boot when local mode is on and `APP_URL` is not a loopback address.
+
+- **Try-it-out can never do more than you can.** Requests are sent by your browser, from the page, to the page's own origin, with your own session; there is no server-side proxy. The URL is built from the operation's path with every value encoded, `.`/`..` values are refused, and the browser is told `mode: 'same-origin'` (plus a `connect-src 'self'` CSP), so nothing goes to another site, whatever the document's `servers` say. Redirects are shown, never followed. Unsafe methods send the framework's CSRF token (`X-XSRF-TOKEN` from the `XSRF-TOKEN` cookie), exactly like `@strutvane/ui`. Nothing is sent until you click **Send**.
+- **Text only.** Every name, description, example and response is shown as text, never as HTML (no Markdown either). The page has no inline script or style and runs under a nonce CSP with Trusted Types enforced; nothing is loaded from a CDN.
+- **Bounded:** documents up to `maxSpecBytes` (5 MiB), at most 2,000 operations, responses up to `maxResponseBytes` (1 MiB); `$ref`s are local only, with cycle and depth limits.
+
+## Install
+
+```bash
+node strut add api-explorer
+```
+
+(`node strut install:api-explorer` from framework 0.5.) The installer writes `config/api-explorer.ts`, adds `API_EXPLORER_ENABLED=false` and `API_EXPLORER_ALLOW_PRODUCTION=false` to `.env` and `.env.example`, and lists the provider in `bootstrap/providers.ts` and the config in `config/index.ts`. Installing never switches it on.
+
+On your machine:
+
+```text
+# .env
+APP_ENV=local
+API_EXPLORER_ENABLED=true
+```
+
+Then open `http://localhost:3000/_strutvane/api-explorer`.
+
+## Who may open it (staging, shared servers)
+
+Bind a gate in a service provider. `permissionGate()` admits a signed-in platform actor whom your `PermissionProvider` grants **exactly** `api-explorer.view` (a wildcard such as `*` or `api-explorer.*` does not count, so admins don't get it by accident):
+
+```ts
+// app/providers/app.provider.ts
+import { ApiExplorerGateToken, permissionGate } from '@strutvane/api-explorer/provider'
+
+export class AppServiceProvider extends ServiceProvider {
+  override register(app: Application): void {
+    app.container.value(ApiExplorerGateToken, permissionGate())
+    // Tenant users too (an integrator on a customer's team):
+    // app.container.value(ApiExplorerGateToken, permissionGate({ tenants: true }))
+  }
+}
+```
+
+Any function `(context) => boolean | Promise<boolean>` works as a gate; only `true` admits, and a gate that throws denies. With a gate bound, local mode no longer applies.
+
+## Where the operations come from
+
+| `source` | What the page reads | Schemas and examples |
+|---|---|---|
+| `openapi` | The OpenAPI 3.x document your app serves at `specPath` (`/openapi.json`), fetched by your browser with your session (so the app's own rule for that path applies) | Full: parameters, bodies, responses, from the document |
+| `routes` | A minimal OpenAPI 3.1 document the explorer builds from your route table (`app.routes`), served at `<path>/openapi.json` behind the explorer's gate | Paths, methods, path parameters, route names and middleware. Resource routes get their **fields** (and an example body) from the manifest; other bodies are not described |
+| `auto` (default) | `openapi` when a `GET` route serves `specPath`, else `routes` | |
+
+**Why two sources:** `@strutvane/framework` 0.4 serves an OpenAPI document only from `createHttpApp`; apps built with `Application.configure(...).withRouting(...)` (what `npm create strutvane` makes) have none yet. The `routes` source keeps the explorer useful until the framework generates one (hub RFC-0010 §7), and `auto` switches over by itself once a `GET /openapi.json` route exists.
+
+**Hidden operations:** the page reads your per-actor manifest (`/.well-known/strutvane.json`) and hides resource operations it says you can't use. Other operations are marked **not checked**. Hiding is a convenience: the API still checks every call you send.
+
+## Configuration (`config/api-explorer.ts`)
+
+| Setting | Default | |
+|---|---|---|
+| `enabled` | `false` (`API_EXPLORER_ENABLED`) | Serve the page |
+| `allowProduction` | `false` (`API_EXPLORER_ALLOW_PRODUCTION`) | Allow it with `APP_ENV=production` |
+| `path` | `/_strutvane/api-explorer` | Where the page lives |
+| `local` | `true` | Local mode (see above) |
+| `source` | `auto` | `auto`, `openapi` or `routes` |
+| `specPath` | `/openapi.json` | Your OpenAPI document (`openapi` source) |
+| `manifestPath` | `/.well-known/strutvane.json` | The per-actor manifest |
+| `apiPrefix` | `/api` | The `apiPrefix` you pass to `withRouting` (`routes` source lists routes under it) |
+| `tryItOut` | `true` | Show the **Try it** form |
+| `maxSpecBytes` | 5 MiB | Largest document the page reads (64 KiB to 50 MiB) |
+| `maxResponseBytes` | 1 MiB | Most response bytes shown (1 KiB to 16 MiB) |
+
+An unknown key or a wrong value stops the boot with `api_explorer_invalid_config` naming the setting (only a warning while `enabled` is false). Paths must be plain paths on your own origin: schemes, `//host`, `..` and queries are refused.
+
+## Endpoints (all `GET`/`HEAD`, all behind the gate)
+
+| Path | Answer |
+|---|---|
+| `/_strutvane/api-explorer` | The page |
+| `/_strutvane/api-explorer/assets/app.js`, `app.css` | Its script and stylesheet |
+| `/_strutvane/api-explorer/openapi.json` | The `routes` document; `404 api_explorer_no_document` with the `openapi` source |
+
+Other methods answer `405 api_explorer_method_not_allowed`. Every answer is `no-store`, `nosniff`, `X-Frame-Options: DENY`, `Cross-Origin-Resource-Policy: same-origin`, `noindex`.
+
+## Not in 0.1
+
+Code samples, bearer-token try-it-out, Markdown descriptions, YAML or external `$ref`s, API version diffs (after RFC-0010), an admin-panel screen (framework 0.5 screens).
+
+## Development
+
+```bash
+npm ci
+npm run ci   # Biome, tsc, Vitest with coverage, tsdown, then the built page script run in jsdom
+```
+
+The page script is written in TypeScript (`src/client/explorer.ts`) and served as the text of its functions; see `CLAUDE.md` for the rules that keeps working.
