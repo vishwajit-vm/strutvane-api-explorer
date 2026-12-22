@@ -8,7 +8,7 @@ Project memory for Claude Code in this repository. Keep it short, accurate and c
 
 ## What this repo is
 
-An interactive API explorer for Strutvane apps: a page at `/_strutvane/api-explorer` that lists the API's operations (parameters, schemas, examples) and tries them out from the browser with the user's own session. An **add-on**: depends only on `@strutvane/framework` (peer + dev, `^0.4.0`) through its public subpaths, never on another add-on. Design: `RFC.md` (to be ported to the hub).
+An interactive API explorer for Strutvane apps: a page at `/_strutvane/api-explorer` that lists the API's operations (parameters, schemas, examples) and tries them out from the browser with the user's own session. An **add-on**: depends only on `@strutvane/framework` (peer `^0.4.0 || ^0.5.0`, dev 0.5.8) through its public subpaths, never on another add-on. Design: `RFC.md` (to be ported to the hub).
 
 ## Status
 

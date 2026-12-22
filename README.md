@@ -7,7 +7,7 @@
 | | |
 |---|---|
 | Package | `@strutvane/api-explorer` |
-| Needs | `@strutvane/framework` `^0.4.0` (peer). No database |
+| Needs | `@strutvane/framework` `^0.4.0 || ^0.5.0` (peer; tested on 0.5.8). No database |
 | Design | [`RFC.md`](./RFC.md) |
 | License | MIT |
 
@@ -68,7 +68,7 @@ Any function `(context) => boolean | Promise<boolean>` works as a gate; only `tr
 | `routes` | A minimal OpenAPI 3.1 document the explorer builds from your route table (`app.routes`), served at `<path>/openapi.json` behind the explorer's gate | Paths, methods, path parameters, route names and middleware. Resource routes get their **fields** (and an example body) from the manifest; other bodies are not described |
 | `auto` (default) | `openapi` when a `GET` route serves `specPath`, else `routes` | |
 
-**Why two sources:** `@strutvane/framework` 0.4 serves an OpenAPI document only from `createHttpApp`; apps built with `Application.configure(...).withRouting(...)` (what `npm create strutvane` makes) have none yet. The `routes` source keeps the explorer useful until the framework generates one (hub RFC-0010 §7), and `auto` switches over by itself once a `GET /openapi.json` route exists.
+**Why two sources:** `@strutvane/framework` (0.4 and 0.5.8 alike) serves an OpenAPI document only from `createHttpApp`; apps built with `Application.configure(...).withRouting(...)` (what `npm create strutvane` makes) have none yet. The `routes` source keeps the explorer useful until the framework generates one (hub RFC-0010 §7), and `auto` switches over by itself once a `GET /openapi.json` route exists.
 
 **Hidden operations:** the page reads your per-actor manifest (`/.well-known/strutvane.json`) and hides resource operations it says you can't use. Other operations are marked **not checked**. Hiding is a convenience: the API still checks every call you send.
 
