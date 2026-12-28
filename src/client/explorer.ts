@@ -91,8 +91,7 @@ export interface CollectedOperations {
 
 /** The outcome of {@link buildRequestUrl}. */
 export type BuiltUrl =
-  | { readonly ok: true; readonly url: string }
-  | { readonly ok: false; readonly error: string }
+  { readonly ok: true; readonly url: string } | { readonly ok: false; readonly error: string }
 
 /** What try-it-out sends. */
 export interface TryRequest {
