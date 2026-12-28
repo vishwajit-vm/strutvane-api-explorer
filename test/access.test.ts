@@ -346,6 +346,24 @@ describe('permissionGate: exact grants only', () => {
     },
   )
 
+  // Documented in the README: the probes can't tell an exact grant held next to a wildcard from
+  // the wildcard alone, so an admin with `*` stays refused after also being granted the exact
+  // permission (deny by default; grant it on a role without wildcards, or bind another gate).
+  it.each([['*'], ['api-explorer.*'], ['*.view']])(
+    'refuses %s even when the exact grant is held too',
+    async (pattern) => {
+      const gate = permissionGate()
+      expect(
+        await gate(
+          context({
+            actor: ACTORS.operator,
+            permissions: wildcard([pattern, 'api-explorer.view']),
+          }),
+        ),
+      ).toBe(false)
+    },
+  )
+
   it('admits the exact grant', async () => {
     const gate = permissionGate()
     expect(
