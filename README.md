@@ -1,6 +1,10 @@
 # @strutvane/api-explorer
 
-> **Status: 0.1 in development** (branch `feat/api-explorer-0.1`, not on npm yet).
+[![npm](https://img.shields.io/npm/v/@strutvane/api-explorer)](https://www.npmjs.com/package/@strutvane/api-explorer)
+
+**npm:** [`@strutvane/api-explorer`](https://www.npmjs.com/package/@strutvane/api-explorer) · **Changelog:** [CHANGELOG.md](CHANGELOG.md) · **Docs:** [strutvane-docs.vercel.app](https://strutvane-docs.vercel.app/)
+
+> **Status:** 0.1.0 is released on npm; changes are listed in the [CHANGELOG](CHANGELOG.md).
 
 **Interactive API explorer** for [Strutvane](https://github.com/vishwajit-vm/strutvane) apps: a page that lists your API's operations (parameters, request and response schemas, generated examples) and lets you **try them from the browser with your own session**.
 
