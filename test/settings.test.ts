@@ -3,7 +3,7 @@
  * setting (a typo must stop the boot, never silently keep a developer tool on, and no path
  * setting may point the page at another origin).
  */
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { ApiExplorerError, isApiExplorerError, PROBLEMS } from '../src/errors.ts'
 import { DEFAULT_PATH, resolveSettings } from '../src/settings.ts'
@@ -106,8 +106,8 @@ describe('resolveSettings', () => {
       expect(() => resolveSettings({ [key]: value })).toThrow(ApiExplorerError)
   })
 
-  it('every accepted fetch path is a same-origin path (property)', () => {
-    fc.assert(
+  it('every accepted fetch path is a same-origin path (property)', async () => {
+    await fc.assert(
       fc.property(fc.string({ maxLength: 40 }), (value) => {
         let accepted: string | undefined
         try {

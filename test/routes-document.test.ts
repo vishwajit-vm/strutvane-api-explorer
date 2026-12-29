@@ -2,7 +2,7 @@
  * The `routes` source document: which routes are listed, path templates, parameters, resource
  * marks, operation ids, bounds, and the route table of a real booted app.
  */
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import {
   buildRoutesDocument,
@@ -152,8 +152,8 @@ describe('buildRoutesDocument', () => {
     expect(doc['x-strutvane-api-explorer'].truncated).toBe(7)
   })
 
-  it('is deterministic and never throws on arbitrary route URIs (property)', () => {
-    fc.assert(
+  it('is deterministic and never throws on arbitrary route URIs (property)', async () => {
+    await fc.assert(
       fc.property(
         fc.array(
           fc.record({
