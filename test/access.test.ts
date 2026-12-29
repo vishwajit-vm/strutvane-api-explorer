@@ -4,7 +4,7 @@
  */
 
 import type { PermissionProvider } from '@strutvane/framework/contracts'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import {
   type ApiExplorerAccessContext,
@@ -34,8 +34,8 @@ describe('decideActivation', () => {
     expect(decideActivation({ enabled, allowProduction }, env)).toEqual(expected)
   })
 
-  it('refuses production however it is spelled', () => {
-    fc.assert(
+  it('refuses production however it is spelled', async () => {
+    await fc.assert(
       fc.property(
         fc.array(fc.boolean(), { minLength: 10, maxLength: 10 }),
         fc.constantFrom('', ' ', '\t'),
@@ -165,7 +165,7 @@ describe('admits', () => {
     ).toBe(true)
   })
 
-  it('hostHeaderName reads the name without the port, and refuses what is not an authority', () => {
+  it('hostHeaderName reads the name without the port, and refuses what is not an authority', async () => {
     expect(hostHeaderName('Localhost:3000')).toBe('localhost')
     expect(hostHeaderName('[::1]:3000')).toBe('[::1]')
     expect(hostHeaderName('localhost.')).toBe('localhost')
@@ -175,7 +175,7 @@ describe('admits', () => {
     expect(hostHeaderName('x'.repeat(300))).toBeUndefined()
     expect(hasLoopbackHostHeader(req('localhost'))).toBe(true)
     expect(hasLoopbackHostHeader(req(null))).toBe(false)
-    fc.assert(
+    await fc.assert(
       fc.property(fc.string({ maxLength: 80 }), (value) => {
         const name = hostHeaderName(value)
         if (name !== undefined) expect(name).toMatch(/^[^\s/\\?#@]*$/)

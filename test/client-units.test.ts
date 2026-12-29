@@ -3,7 +3,7 @@
  * collection, manifest-based hiding, same-origin URL building (attack table + property test),
  * header and cookie handling, bounded reads, and the fetch options of every request it sends.
  */
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { describe, expect, it, vi } from 'vitest'
 import {
   buildRequestUrl,
@@ -377,8 +377,8 @@ describe('collectOperations', () => {
     expect(truncated).toBe(35)
   })
 
-  it('never throws on arbitrary JSON (property)', () => {
-    fc.assert(
+  it('never throws on arbitrary JSON (property)', async () => {
+    await fc.assert(
       fc.property(fc.jsonValue({ maxDepth: 6 }), (value) => {
         collectOperations({ paths: value }, 50)
         collectOperations(value, 50)
@@ -539,8 +539,8 @@ describe('buildRequestUrl: same origin, exact path', () => {
     expect(buildRequestUrl('not a url', '/x', {}, [], '').ok).toBe(false)
   })
 
-  it('whatever the values, the URL stays on the origin and under the template (property)', () => {
-    fc.assert(
+  it('whatever the values, the URL stays on the origin and under the template (property)', async () => {
+    await fc.assert(
       fc.property(fc.string(), fc.string(), fc.string(), (a, b, extra) => {
         const built = buildRequestUrl(ORIGIN, '/api/{a}/items/{b}', { a, b }, [['x', a]], extra)
         if (!built.ok) return
