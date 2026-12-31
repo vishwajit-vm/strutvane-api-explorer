@@ -7,7 +7,7 @@
 | | |
 |---|---|
 | Package | `@strutvane/api-explorer` |
-| Needs | `@strutvane/framework` `^0.4.0 || ^0.5.0` (peer; tested on 0.5.8). No database |
+| Needs | `@strutvane/framework` `^0.4.0 || ^0.5.0 || ^0.6.0` (peer; tested on 0.5.8). No database |
 | Design | [`RFC.md`](./RFC.md) |
 | License | MIT |
 
