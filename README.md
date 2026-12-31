@@ -58,11 +58,26 @@ export class AppServiceProvider extends ServiceProvider {
 }
 ```
 
-**An actor who holds a wildcard can't open it, even with the exact grant.** `permissionGate()` can't ask your `PermissionProvider` *how* a permission was granted, only *whether* it is. So besides `api-explorer.view`, it asks for two permissions nobody is ever granted by name (a random action on `api-explorer`, and `view` on a random resource). If either is allowed, the actor holds a wildcard (`*`, `api-explorer.*`, `*.view`), and the gate refuses, whatever else the actor holds. The usual case: an `admin` role with `*` stays refused after you also grant it `api-explorer.view`.
+**Letting an `admin` with `*` in.** The generated `admin` role holds `*`. Grant it the permission and keep `*` away from the explorer with `@strutvane/auth`'s `wildcardExclude`:
 
-**Why:** deny by default. A developer tool that lists every route of the app should be opened only by people someone granted it to on purpose, not by everyone whose role happens to match everything. To let your administrators in:
+```ts
+// config/auth.ts
+roles: {
+  admin: { scope: 'global', permissions: ['*', 'api-explorer.view', /* … */] },
+},
+wildcardExclude: [/* … */, 'api-explorer'],
+```
 
-- give the people who need it a role without wildcards that grants `api-explorer.view` exactly, and have them use an account that holds only roles like that; or
+**A wildcard that reaches the explorer doesn't count, even next to the exact grant.** `permissionGate()` can't ask your `PermissionProvider` *how* a permission was granted, only *whether* it is. So besides `api-explorer.view`, it asks for permissions nobody is ever granted by name:
+
+- a random action on `api-explorer`: allowed means `*` or `api-explorer.*` reaches the explorer, and the gate refuses;
+- `view` on a random resource: allowed means an action wildcard such as `*.view` (or a full `*`) is held. With a full `*` that the first probe showed doesn't reach `api-explorer` (it is in `wildcardExclude`), the exact grant decides. Otherwise `*.view` may be what grants it, and the gate refuses.
+
+When the gate refuses an actor who is allowed `api-explorer.view` only in a way it can't tell from a wildcard, the visitor gets your app's 404 and the log gets one warning (per gate) saying so and how to fix it.
+
+**Why:** deny by default. A developer tool that lists every route of the app should be opened only by people someone granted it to on purpose, not by everyone whose role happens to match everything. Other ways in:
+
+- give the people who need it a role without wildcards that grants `api-explorer.view` exactly; or
 - bind your own gate that decides differently, for example `({ actor }) => actor?.roles.includes('developer') === true`.
 
 A provider that matches patterns inside a segment (`api-explorer.v*`) or by regular expression can't be detected by these probes: grant the exact permission.
