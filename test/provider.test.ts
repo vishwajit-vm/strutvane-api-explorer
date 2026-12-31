@@ -5,7 +5,7 @@
  */
 import { csrfToken, SessionCookieToken } from '@strutvane/framework'
 import { describe, expect, it } from 'vitest'
-import { FORWARDING_HEADERS, permissionGate } from '../src/access.ts'
+import { ACCESS_MESSAGES, FORWARDING_HEADERS, permissionGate } from '../src/access.ts'
 import { ApiExplorerServiceProvider, describeApi, readRoutes } from '../src/provider.ts'
 import { resolveSettings } from '../src/settings.ts'
 import {
@@ -15,6 +15,7 @@ import {
   MemoryLogger,
   PAGE,
   permissionsFor,
+  wildcard,
 } from './helpers/app.ts'
 
 const json = (router: { get: (path: string, action: () => Response) => unknown }) => {
@@ -156,6 +157,35 @@ describe('access', () => {
     await expectSameAsUnknownPath(fixture, PAGE, { actor: ACTORS.other })
     await expectSameAsUnknownPath(fixture, PAGE, { actor: ACTORS.tenantAdmin })
     await expectSameAsUnknownPath(fixture, `${PAGE}/openapi.json`, { actor: ACTORS.other })
+  })
+
+  // Issue #11: the generated admin role holds `*`; granting it api-explorer.view and listing
+  // api-explorer in wildcardExclude opens the page and the document to a platform actor.
+  it('permissionGate: an admin with * plus the exact grant gets in once api-explorer is in wildcardExclude', async () => {
+    const fixture = await explorerApp({
+      env: { APP_ENV: 'testing' },
+      settings: { enabled: true, source: 'routes' },
+      gate: permissionGate(),
+      permissions: wildcard(['*', 'api-explorer.view'], ['api-explorer']),
+    })
+    expect((await fixture.call(PAGE, { actor: ACTORS.operator })).status).toBe(200)
+    expect((await fixture.call(`${PAGE}/openapi.json`, { actor: ACTORS.operator })).status).toBe(
+      200,
+    )
+    expect(fixture.logger.messages('warn')).not.toContain(ACCESS_MESSAGES.wildcardRefused.message)
+  })
+
+  it('permissionGate: while * reaches api-explorer, the admin gets the app 404 and the log says why, once', async () => {
+    const fixture = await explorerApp({
+      env: { APP_ENV: 'testing' },
+      gate: permissionGate(),
+      permissions: wildcard(['*', 'api-explorer.view']),
+    })
+    await expectSameAsUnknownPath(fixture, PAGE, { actor: ACTORS.operator })
+    await expectSameAsUnknownPath(fixture, PAGE, { actor: ACTORS.operator })
+    expect(
+      fixture.logger.messages('warn').filter((m) => m === ACCESS_MESSAGES.wildcardRefused.message),
+    ).toHaveLength(1)
   })
 
   it('a gate that throws hides the explorer (fail closed)', async () => {

@@ -11,7 +11,8 @@
  *    app's CORS settings.
  * 2. If the app bound a gate ({@link ApiExplorerGate}), the gate decides. {@link permissionGate}
  *    is the usual one: a signed-in **platform** actor (tenant actors only with `tenants: true`)
- *    holding the exact `api-explorer.view` grant (wildcard grants don't count).
+ *    holding the exact `api-explorer.view` grant (a wildcard that reaches it doesn't count; list
+ *    `api-explorer` in auth's `wildcardExclude` so `*` doesn't).
  * 3. With no gate, the explorer is closed, except in *local mode*, which needs all of:
  *    - `APP_ENV=local` and the `local` setting on;
  *    - no trusted proxies (`TRUST_PROXY` 0): with proxies trusted, the client address the
@@ -31,10 +32,27 @@
  * @module
  */
 import { randomBytes } from 'node:crypto'
-import type { Actor, PermissionProvider } from '@strutvane/framework/contracts'
+import type { Actor, Logger, Permission, PermissionProvider } from '@strutvane/framework/contracts'
 
 /** The permission {@link permissionGate} asks for by default. */
 export const API_EXPLORER_VIEW_PERMISSION = 'api-explorer.view'
+
+/**
+ * The log messages of the access rules (RFC-0003: messages come from a catalog, so they can be
+ * reviewed and translated in one place, and tests assert the key, not the wording).
+ *
+ * @example
+ * logger.warn(ACCESS_MESSAGES.wildcardRefused.message, { hint: ACCESS_MESSAGES.wildcardRefused.hint })
+ */
+export const ACCESS_MESSAGES: Readonly<
+  Record<'wildcardRefused', { readonly message: string; readonly hint: string }>
+> = Object.freeze({
+  wildcardRefused: Object.freeze({
+    message:
+      'api-explorer: refused an actor who is allowed the gate permission, because a wildcard (such as *) also reaches it, so the gate cannot tell an exact grant from the wildcard',
+    hint: "Keep the exact grant on the role and add the permission's resource (for example 'api-explorer') to wildcardExclude in config/auth.ts, so * no longer reaches it; or grant it on a role without wildcards.",
+  }),
+})
 
 /** Headers that show a request came through a proxy or tunnel. */
 export const FORWARDING_HEADERS: readonly string[] = Object.freeze([
@@ -63,6 +81,12 @@ export interface ApiExplorerAccessContext {
   readonly ip: string | undefined
   /** The app's permission provider, when one is bound. */
   readonly permissions: PermissionProvider | undefined
+  /**
+   * The explorer's logger, when the caller has one. {@link permissionGate} uses it to say why it
+   * refused an actor whose grant it can't tell from a wildcard (the page itself answers the app's
+   * plain 404, so the log is the only place that explains it).
+   */
+  readonly logger?: Logger
 }
 
 /**
@@ -96,11 +120,25 @@ export interface PermissionGateOptions {
  * nobody is admitted.
  *
  * **Why exact:** an administrator role often holds `*` (or `api-explorer.*`, `*.view`). A
- * developer tool should be granted on purpose, so the gate also asks for two permissions nobody can have been
- * granted by name (a random action on the resource, and the action on a random resource); if
- * either is allowed, the grant is a wildcard and the gate refuses. A provider that matches
- * patterns inside a segment (`api-explorer.v*`) or by regular expression can't be detected this
- * way: grant the exact permission.
+ * developer tool should be granted on purpose. A `PermissionProvider` says only *whether* a
+ * permission is allowed, not *how*, so the gate also asks for permissions nobody is granted by
+ * name, made from a random word fixed per gate:
+ *
+ * 1. a random action on the permission's resource (`api-explorer.<random>`): allowed means a
+ *    wildcard such as `*` or `api-explorer.*` reaches this resource, so the gate refuses;
+ * 2. the permission's action on a random resource (`<random>.view`): allowed means a wildcard
+ *    such as `*.view` or `*` is held somewhere. When a random action on a random resource
+ *    (`<random>.<random>`) is allowed too, the actor holds a full `*`, and probe 1 has already
+ *    shown it doesn't reach this resource (in `@strutvane/auth`, because the resource is in
+ *    `wildcardExclude`), so the exact grant decides. Otherwise the action wildcard (`*.view`)
+ *    may be what grants the permission, and the gate refuses.
+ *
+ * So an `admin` with `*` is admitted once the role also grants `api-explorer.view` and
+ * `config/auth.ts` lists `api-explorer` in `wildcardExclude`. When the gate refuses an actor who
+ * is allowed the permission only because of such a wildcard, it logs one warning (per gate) that
+ * says this, on `context.logger`. A provider that matches patterns inside a segment
+ * (`api-explorer.v*`) or by regular expression can't be detected this way: grant the exact
+ * permission.
  *
  * @example
  * app.container.value(ApiExplorerGateToken, permissionGate())
@@ -110,18 +148,33 @@ export function permissionGate(options: PermissionGateOptions = {}): ApiExplorer
   const dot = permission.indexOf('.')
   const resource = permission.slice(0, dot)
   const action = permission.slice(dot + 1)
-  // Made once per gate: two fixed random names, so a PermissionProvider that caches per
-  // permission string never grows from the probes.
+  // Made once per gate: fixed random names, so a PermissionProvider that caches per permission
+  // string never grows from the probes.
   const probe = `zprobe${randomBytes(8).toString('hex')}`
-  return async ({ actor, permissions }) => {
+  const anyActionProbe: Permission = `${resource}.${probe}`
+  const anyResourceProbe: Permission = `${probe}.${action}`
+  const fullWildcardProbe: Permission = `${probe}.${probe}`
+  let warned = false
+  return async ({ actor, permissions, logger }) => {
     if (actor === null || permissions === undefined) return false
     if (actor.tenantId !== undefined && options.tenants !== true) return false
     if ((await permissions.can(actor, permission)).allowed !== true) return false
     const [anyAction, anyResource] = await Promise.all([
-      permissions.can(actor, `${resource}.${probe}`),
-      permissions.can(actor, `${probe}.${action}`),
+      permissions.can(actor, anyActionProbe),
+      permissions.can(actor, anyResourceProbe),
     ])
-    return anyAction.allowed !== true && anyResource.allowed !== true
+    // Asked only when an action wildcard showed up, so the usual exact grant costs three checks.
+    const wildcardReaches =
+      anyAction.allowed === true ||
+      (anyResource.allowed === true &&
+        (await permissions.can(actor, fullWildcardProbe)).allowed !== true)
+    if (!wildcardReaches) return true
+    if (!warned && logger !== undefined) {
+      warned = true
+      const { message, hint } = ACCESS_MESSAGES.wildcardRefused
+      logger.warn(message, { permission, resource, hint })
+    }
+    return false
   }
 }
 

@@ -7,6 +7,7 @@ import type { PermissionProvider } from '@strutvane/framework/contracts'
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import {
+  ACCESS_MESSAGES,
   type ApiExplorerAccessContext,
   admits,
   FORWARDING_HEADERS,
@@ -20,7 +21,7 @@ import {
   trustedProxyCount,
 } from '../src/access.ts'
 import { decideActivation } from '../src/activation.ts'
-import { ACTORS, BIND_ORIGIN, permissionsFor } from './helpers/app.ts'
+import { ACTORS, BIND_ORIGIN, MemoryLogger, permissionsFor, wildcard } from './helpers/app.ts'
 
 describe('decideActivation', () => {
   it.each([
@@ -320,22 +321,6 @@ describe('permissionGate: probes', () => {
 })
 
 describe('permissionGate: exact grants only', () => {
-  /** A provider that allows whatever matches one of the actor's grant patterns (`*`, `a.*`, `*.b`). */
-  const wildcard = (patterns: readonly string[]): PermissionProvider => ({
-    async can(_actor, permission) {
-      const [resource, action] = permission.split('.')
-      const allowed = patterns.some((pattern) => {
-        if (pattern === '*') return true
-        const [r, a] = pattern.split('.')
-        return (r === '*' || r === resource) && (a === '*' || a === action)
-      })
-      return { allowed, reason: allowed ? 'allow:test' : 'default-deny' }
-    },
-    async filterFor() {
-      throw new Error('not used')
-    },
-  })
-
   it.each([['*'], ['api-explorer.*'], ['*.view'], ['*.*']])(
     'refuses the wildcard grant %s',
     async (pattern) => {
@@ -346,9 +331,8 @@ describe('permissionGate: exact grants only', () => {
     },
   )
 
-  // Documented in the README: the probes can't tell an exact grant held next to a wildcard from
-  // the wildcard alone, so an admin with `*` stays refused after also being granted the exact
-  // permission (deny by default; grant it on a role without wildcards, or bind another gate).
+  // Documented in the README: while a wildcard reaches the resource, the probes can't tell an
+  // exact grant held next to it from the wildcard alone, so the gate refuses (deny by default).
   it.each([['*'], ['api-explorer.*'], ['*.view']])(
     'refuses %s even when the exact grant is held too',
     async (pattern) => {
@@ -363,6 +347,54 @@ describe('permissionGate: exact grants only', () => {
       ).toBe(false)
     },
   )
+
+  // Issue #11: the generated admin role holds `*`. Listing the resource in wildcardExclude keeps
+  // `*` away from it, so the exact grant on the same role decides.
+  it('admits an admin with * and the exact grant once the resource is in wildcardExclude', async () => {
+    const gate = permissionGate()
+    const logger = new MemoryLogger()
+    const permissions = wildcard(['*', 'api-explorer.view'], ['api-explorer'])
+    expect(await gate(context({ actor: ACTORS.operator, permissions, logger }))).toBe(true)
+    expect(logger.entries).toEqual([])
+  })
+
+  it.each([
+    ['* without the exact grant', ['*']],
+    [
+      '*.view with the exact grant (the action wildcard may be the grant)',
+      ['*.view', 'api-explorer.view'],
+    ],
+    ['*.view and *.create without the exact grant', ['*.view', '*.create']],
+  ])('with the resource in wildcardExclude, refuses %s', async (_label, patterns) => {
+    const gate = permissionGate()
+    expect(
+      await gate(
+        context({ actor: ACTORS.operator, permissions: wildcard(patterns, ['api-explorer']) }),
+      ),
+    ).toBe(false)
+  })
+
+  it('says once why it refused an actor allowed only through a wildcard, with the fix', async () => {
+    const gate = permissionGate()
+    const logger = new MemoryLogger()
+    const permissions = wildcard(['*', 'api-explorer.view'])
+    for (let i = 0; i < 3; i++)
+      expect(await gate(context({ actor: ACTORS.operator, permissions, logger }))).toBe(false)
+    expect(logger.messages('warn')).toEqual([ACCESS_MESSAGES.wildcardRefused.message])
+    expect(logger.entries[0]?.fields).toEqual({
+      permission: 'api-explorer.view',
+      resource: 'api-explorer',
+      hint: ACCESS_MESSAGES.wildcardRefused.hint,
+    })
+    // Ungranted actors are refused silently: nothing to explain.
+    const quiet = new MemoryLogger()
+    expect(
+      await permissionGate()(
+        context({ actor: ACTORS.operator, permissions: wildcard([]), logger: quiet }),
+      ),
+    ).toBe(false)
+    expect(quiet.entries).toEqual([])
+  })
 
   it('admits the exact grant', async () => {
     const gate = permissionGate()

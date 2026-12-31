@@ -95,6 +95,32 @@ export function permissionsFor(
 }
 
 /**
+ * A PermissionProvider that allows whatever matches one of the grant patterns (`*`, `a.*`, `*.b`,
+ * `a.b`), for every actor, with `@strutvane/auth`'s `wildcardExclude` semantics: a resource
+ * wildcard (`*`, `*.b`) never reaches an excluded resource, which only grants naming it open.
+ */
+export function wildcard(
+  patterns: readonly string[],
+  wildcardExclude: readonly string[] = [],
+): PermissionProvider {
+  return {
+    async can(_actor, permission) {
+      const [resource = '', action] = permission.split('.')
+      const excluded = wildcardExclude.includes(resource)
+      const allowed = patterns.some((pattern) => {
+        if (pattern === '*') return !excluded
+        const [r, a] = pattern.split('.')
+        return (r === '*' ? !excluded : r === resource) && (a === '*' || a === action)
+      })
+      return { allowed, reason: allowed ? 'allow:test' : 'default-deny' }
+    },
+    async filterFor() {
+      throw new Error('not used by the explorer')
+    },
+  }
+}
+
+/**
  * How {@link ExplorerApp.call} is called. `host` is the `Host` header (default `localhost`;
  * `null` sends none). The request URL always uses {@link BIND_ORIGIN}, like the framework's
  * server, which builds it from its bind address, never from `Host`.

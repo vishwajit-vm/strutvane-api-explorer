@@ -21,8 +21,8 @@ export const CONFIG_SOURCE: string = `// The API explorer (@strutvane/api-explor
 // It is OFF unless API_EXPLORER_ENABLED=true, and it refuses to run with APP_ENV=production unless
 // API_EXPLORER_ALLOW_PRODUCTION=true as well. The page at /_strutvane/api-explorer is CLOSED until
 // your app grants access: bind a gate in a provider
-// (app.container.value(ApiExplorerGateToken, permissionGate())) and grant api-explorer.view, or
-// open it on your own machine with APP_ENV=local (loopback only, never behind a proxy or tunnel).
+// (app.container.value(ApiExplorerGateToken, permissionGate())) and grant api-explorer.view (on a
+// role that holds *, also add 'api-explorer' to wildcardExclude in config/auth.ts), or open it on your own machine with APP_ENV=local (loopback only, never behind a proxy or tunnel).
 import { defineConfig } from '@strutvane/framework'
 
 export default defineConfig((env) => ({

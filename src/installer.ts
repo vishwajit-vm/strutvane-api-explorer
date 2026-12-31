@@ -63,7 +63,7 @@ export const installer: DevkitInstaller = {
     await patch(ctx, PROVIDERS_FILE, PROVIDER_EDIT, addToProviders)
     await patch(ctx, CONFIG_INDEX_FILE, CONFIG_INDEX_EDIT, addToConfigIndex)
     ctx.log.info(
-      'Set API_EXPLORER_ENABLED=true in .env, then open /_strutvane/api-explorer. It is closed until you grant access: app.container.value(ApiExplorerGateToken, permissionGate()) in a provider plus the api-explorer.view permission, or APP_ENV=local on localhost.',
+      'Set API_EXPLORER_ENABLED=true in .env, then open /_strutvane/api-explorer. It is closed until you grant access: app.container.value(ApiExplorerGateToken, permissionGate()) in a provider plus the api-explorer.view permission (a role holding * also needs api-explorer in wildcardExclude in config/auth.ts), or APP_ENV=local on localhost.',
     )
   },
   async uninstall(ctx: DevkitInstallContext): Promise<void> {
