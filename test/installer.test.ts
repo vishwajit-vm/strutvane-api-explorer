@@ -1,6 +1,7 @@
 /**
  * The installer through the framework's real installer kit (staged, transactional writes), on a
- * skeleton-shaped app, plus the text patcher on every shape it must (and must not) edit.
+ * skeleton-shaped app. The provider and config-index edits are the devkit's `AppPatcher`; its own
+ * shape rules are tested in the framework, so here only the files real apps have are covered.
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -8,14 +9,6 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { checkIdempotent, runInstaller } from '@strutvane/framework/devkit'
 import { afterEach, describe, expect, it } from 'vitest'
-import {
-  addToConfigIndex,
-  addToProviders,
-  CONFIG_INDEX_EDIT,
-  PROVIDER_EDIT,
-  removeFromConfigIndex,
-  removeFromProviders,
-} from '../src/install/patch.ts'
 import { CONFIG_PATH, CONFIG_SOURCE } from '../src/install/stubs.ts'
 import installerDefault, { installer } from '../src/installer.ts'
 import { resolveSettings } from '../src/settings.ts'
@@ -45,6 +38,44 @@ import app from './app.ts'
 import cache from './cache.ts'
 
 export default { app, cache } satisfies ConfigFiles
+`
+
+/** `bootstrap/providers.ts` as create-strutvane renders it for an app with auth (skeleton template). */
+const GENERATED_PROVIDERS = `// The service providers that run at boot, in order (Laravel's bootstrap/providers.php).
+// Sign-in, sessions and the auth endpoints under /api/auth (node strut add auth adds it).
+import auth from '@strutvane/auth/provider'
+import type { AnyProvider } from '@strutvane/framework'
+import { AppServiceProvider } from '../app/providers/app.provider.ts'
+import { AuthMailServiceProvider } from '../app/providers/auth-mail.provider.ts'
+
+const providers: readonly AnyProvider[] = [
+  AppServiceProvider,
+  // Where auth's mail goes (app/mail/auth-mailer.ts); before auth, which uses it.
+  AuthMailServiceProvider,
+  auth,
+]
+
+export default providers
+`
+
+/** `config/index.ts` as create-strutvane renders it for an app with auth and the UI. */
+const GENERATED_CONFIG_INDEX = `// Every config file, keyed by file name: \`config('app.name')\` reads config/app.ts.
+import { type ConfigFiles, defineConfig } from '@strutvane/framework'
+import app from './app.ts'
+import authSettings from './auth.ts'
+import cache from './cache.ts'
+import database from './database.ts'
+import tenancySettings from './tenancy.ts'
+import uiSettings from './ui.ts'
+
+export default {
+  app,
+  auth: defineConfig(() => authSettings),
+  cache,
+  database,
+  tenancy: defineConfig(() => tenancySettings),
+  ui: defineConfig(() => uiSettings),
+} satisfies ConfigFiles
 `
 
 function skeleton(): string {
@@ -136,9 +167,14 @@ describe('installer', () => {
       .filter((message) => message.level === 'warn')
       .map((message) => message.message)
     expect(warnings.join('\n')).toContain(
-      'bootstrap/providers.ts has a shape the installer does not edit',
+      'bootstrap/providers.ts was not changed (its shape is not one the installer edits)',
     )
-    expect(warnings.join('\n')).toContain('config/index.ts not found')
+    expect(warnings.join('\n')).toContain(
+      "import { ApiExplorerServiceProvider } from '@strutvane/api-explorer/provider'",
+    )
+    expect(warnings.join('\n')).toContain(
+      'config/index.ts was not changed (the file does not exist)',
+    )
   })
 
   it('uninstall removes the provider, config entry and env keys; keeps the config', async () => {
@@ -151,88 +187,34 @@ describe('installer', () => {
     expect(existsSync(join(root, CONFIG_PATH))).toBe(true)
   })
 
+  // api-explorer#12: the files a generated app really has, with comments inside the provider list
+  // and `defineConfig(() => …)` entries in the config index. Nine other installers edit these.
+  it('edits the files create-strutvane generates (comments, defineConfig entries)', async () => {
+    const root = skeleton()
+    writeFileSync(join(root, 'bootstrap', 'providers.ts'), GENERATED_PROVIDERS)
+    writeFileSync(join(root, 'config', 'index.ts'), GENERATED_CONFIG_INDEX)
+    const result = await runInstaller(installer, { projectRoot: root })
+    const warnings = result.messages.filter((message) => message.level === 'warn')
+    expect(warnings).toEqual([])
+    const providers = read(root, 'bootstrap/providers.ts')
+    expect(providers).toContain(
+      "import { ApiExplorerServiceProvider } from '@strutvane/api-explorer/provider'",
+    )
+    expect(providers).toMatch(/auth,\s*ApiExplorerServiceProvider,?\s*\]/)
+    const config = read(root, 'config/index.ts')
+    expect(config).toContain("import apiExplorer from './api-explorer.ts'")
+    expect(config).toMatch(/\bapiExplorer\b[^\n]*\n\s*\} satisfies ConfigFiles/)
+    await checkIdempotent(installer, { projectRoot: root })
+    await runInstaller(installer, { projectRoot: root, mode: 'uninstall' })
+    expect(read(root, 'bootstrap/providers.ts')).toBe(GENERATED_PROVIDERS)
+    expect(read(root, 'config/index.ts')).toBe(GENERATED_CONFIG_INDEX)
+  })
+
   it('a dry run writes nothing', async () => {
     const root = skeleton()
     const result = await runInstaller(installer, { projectRoot: root, dryRun: true })
     expect(result.committed).toBe(false)
     expect(existsSync(join(root, CONFIG_PATH))).toBe(false)
     expect(read(root, 'bootstrap/providers.ts')).toBe(PROVIDERS)
-  })
-})
-
-describe('patch', () => {
-  it('adds to a one-line list and an empty list, keeping quote and semicolon style', () => {
-    expect(addToProviders(PROVIDERS, PROVIDER_EDIT)).toContain(
-      '[AppServiceProvider, ApiExplorerServiceProvider]',
-    )
-    const empty = addToProviders(
-      'import type { AnyProvider } from "x";\nconst providers: AnyProvider[] = []\n',
-      PROVIDER_EDIT,
-    )
-    expect(empty).toContain('= [ApiExplorerServiceProvider]')
-    expect(empty).toContain(
-      'import { ApiExplorerServiceProvider } from "@strutvane/api-explorer/provider";',
-    )
-    expect(addToProviders('const providers = [ A ]\n', PROVIDER_EDIT)).toBe(
-      "import { ApiExplorerServiceProvider } from '@strutvane/api-explorer/provider'\nconst providers = [ A, ApiExplorerServiceProvider ]\n",
-    )
-  })
-
-  it('adds to a multi-line list with its indentation and trailing comma', () => {
-    const source = "import x from 'x'\n\nconst providers = [\n    A,\n    B,\n]\n"
-    const out = addToProviders(source, PROVIDER_EDIT)
-    expect(out).toContain('const providers = [\n    A,\n    B,\n    ApiExplorerServiceProvider,\n]')
-    expect(addToProviders('const providers = [\n  A\n]\n', PROVIDER_EDIT)).toContain(
-      '[\n  A,\n  ApiExplorerServiceProvider,\n]',
-    )
-    expect(addToProviders('const providers = [\n]\n', PROVIDER_EDIT)).toContain(
-      '[\n  ApiExplorerServiceProvider,\n]',
-    )
-  })
-
-  it('is idempotent, refuses a name already listed without our import, and unknown shapes', () => {
-    const once = addToProviders(PROVIDERS, PROVIDER_EDIT) ?? ''
-    expect(addToProviders(once, PROVIDER_EDIT)).toBe(once)
-    expect(
-      addToProviders('const providers = [ApiExplorerServiceProvider]\n', PROVIDER_EDIT),
-    ).toBeUndefined()
-    expect(addToProviders('export default []\n', PROVIDER_EDIT)).toBeUndefined()
-    // A nested list: the edit would land in the inner array, so the file is left alone.
-    expect(
-      addToProviders('const providers = [A, ...(debug ? [B] : [])]\n', PROVIDER_EDIT),
-    ).toBeUndefined()
-    expect(
-      addToConfigIndex(
-        "import x from 'x'\nexport default { app, nested: { a } }\n",
-        CONFIG_INDEX_EDIT,
-      ),
-    ).toBeUndefined()
-    expect(addToConfigIndex('export default config\n', CONFIG_INDEX_EDIT)).toBeUndefined()
-  })
-
-  it('removal restores the original byte for byte, in every list shape', () => {
-    for (const source of [
-      PROVIDERS,
-      "import x from 'x'\nconst providers = [\n  A,\n  B,\n]\n",
-      "import x from 'x'\nconst providers = []\n",
-    ]) {
-      const added = addToProviders(source, PROVIDER_EDIT) ?? ''
-      expect(removeFromProviders(added, PROVIDER_EDIT)).toBe(source)
-    }
-    const config = addToConfigIndex(CONFIG_INDEX, CONFIG_INDEX_EDIT) ?? ''
-    expect(removeFromConfigIndex(config, CONFIG_INDEX_EDIT)).toBe(CONFIG_INDEX)
-    expect(removeFromProviders(PROVIDERS, PROVIDER_EDIT)).toBe(PROVIDERS)
-    expect(
-      removeFromProviders(
-        "import { ApiExplorerServiceProvider } from '@strutvane/api-explorer/provider'\nexport default x\n",
-        PROVIDER_EDIT,
-      ),
-    ).toBe('export default x\n')
-  })
-
-  it('puts the import first in a file without imports', () => {
-    expect(addToProviders('const providers = []\n', PROVIDER_EDIT)).toBe(
-      "import { ApiExplorerServiceProvider } from '@strutvane/api-explorer/provider'\nconst providers = [ApiExplorerServiceProvider]\n",
-    )
   })
 })
