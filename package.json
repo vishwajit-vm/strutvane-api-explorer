@@ -1,6 +1,6 @@
 {
   "name": "@strutvane/api-explorer",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "An interactive API explorer for Strutvane apps: lists the API's operations with schemas and examples, and tries them out with your own session, behind a deny-by-default gate.",
   "keywords": [
     "strutvane",
