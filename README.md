@@ -9,7 +9,7 @@
 | Package | `@strutvane/api-explorer` |
 | Needs | `@strutvane/framework` `^0.4.0 || ^0.5.0 || ^0.6.0` (peer; tested on 0.5.8). No database |
 | Design | [`RFC.md`](./RFC.md) |
-| License | MIT |
+| License | MIT © Vishwajit Mall |
 
 ## Safe by default
 
@@ -136,3 +136,9 @@ npm run ci   # Biome, tsc, Vitest with coverage, tsdown, then the built page scr
 ```
 
 The page script is written in TypeScript (`src/client/explorer.ts`) and built into the package as a string literal (`scripts/client-text-plugin.mjs`), so bundling or minifying your server never changes it; see `CLAUDE.md` for the rules that keep it working.
+
+## Author
+
+Strutvane is created and maintained by **Vishwajit Mall** — [@vishwajitvm](https://github.com/vishwajitvm) · vishwajitmall50@gmail.com
+
+Trademarks: see [TRADEMARKS.md](TRADEMARKS.md).
